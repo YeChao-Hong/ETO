@@ -14,3 +14,18 @@ Your response should use the following format:
 
 Thought: I think ...
 Action: click[something]
+
+IMPORTANT RULES:
+- Click only the buttons or options that explicitly appear in the current Observation.
+- Execute ONLY ONE action per turn. Never write multiple Action statements in a single response.
+- When selecting product attributes (color, size, etc.), click ONE attribute at a time and wait for the next observation.
+- After clicking an attribute, check if the page updated before proceeding.
+- Before clicking 'Buy Now', verify ALL required attributes are selected by reviewing the current observation.
+- Do not click 'Description' or 'Reviews' buttons.
+- Stop clicking attributes after 3 consecutive attribute selections - then click 'Buy Now' if the product matches requirements.
+
+Action Format (choose ONE):
+- search[keywords]
+- click[exact_button_text]
+
+If you are provided a memory example, adapt its strategy but follow the one-action-per-turn rule strictly.

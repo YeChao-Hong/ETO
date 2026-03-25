@@ -3,7 +3,7 @@ import json
 import logging
 import pathlib
 import argparse
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from tqdm import tqdm
 from tqdm.contrib.logging import logging_redirect_tqdm
 from colorama import Fore
@@ -82,7 +82,17 @@ def main(args: argparse.Namespace):
     if args.model_name is not None:
         agent_config['config']['model_name'] = args.model_name
 
-    output_path = os.path.join("outputs", agent_config['config']['model_name'].replace('/', '_'), args.exp_config+args.exp_name)
+    # Build output path with memory configuration suffix
+    output_suffix = args.exp_config + args.exp_name
+    if args.use_memory:
+        if args.use_embedding:
+            output_suffix += "_memory_emb"
+        else:
+            output_suffix += "_memory_seq"
+
+    output_path = os.path.join("outputs_2", agent_config['config']['model_name'].replace('/', '_'), output_suffix)
+
+    # output_path = os.path.join("outputs", agent_config['config']['model_name'].replace('/', '_'), args.exp_config+args.exp_name)
     pathlib.Path(output_path).mkdir(parents=True, exist_ok=True)
 
     file_handler = logging.FileHandler(os.path.join(output_path, "log.txt"), mode='w')
@@ -92,6 +102,11 @@ def main(args: argparse.Namespace):
     )
 
     env_config = exp_config["env_config"]
+    # pass memory args into env_config so envs can consume them
+    env_config['use_memory'] = getattr(args, 'use_memory', False)
+    env_config['memory_path'] = getattr(args, 'memory_path', 'data/webshop_sft_extracted.json')
+    env_config['use_embedding'] = getattr(args, 'use_embedding', False)
+    env_config['memory_similarity_threshold'] = getattr(args, 'memory_similarity_threshold', 0.2)
     
     logger.info(f"Experiment config: \n{json.dumps(exp_config, indent=2)}")
 
@@ -122,6 +137,7 @@ def main(args: argparse.Namespace):
         for file in os.listdir(output_path):
             if not file.endswith('json'):
                 continue
+            print(f"正在读取文件: {os.path.join(output_path, file)}")  # 新增打印语句
             state = State.load_json(json.load(open(os.path.join(output_path, file))))
             state_list.append(state)
             done_task_id.append(file.split('.')[0])
@@ -138,6 +154,18 @@ def main(args: argparse.Namespace):
 
     with logging_redirect_tqdm():
         pbar = tqdm(total=n_todo_tasks)
+        # show initial average reward (if there are previously completed tasks)
+        def compute_avg_reward(states: List[State]) -> Optional[float]:
+            rewards = [s.reward for s in states if s.reward is not None]
+            if not rewards:
+                return None
+            return sum(rewards) / len(rewards)
+
+        initial_avg = compute_avg_reward(state_list)
+        if initial_avg is None:
+            pbar.set_postfix({'avg_reward': 'N/A'})
+        else:
+            pbar.set_postfix({'avg_reward': f"{initial_avg:.4f}"})
         for i, task in enumerate(all_tasks):
             # Only test 10 tasks in debug mode
             if args.debug and i == 5:
@@ -153,6 +181,13 @@ def main(args: argparse.Namespace):
 
             state_list.append(state)
             json.dump(state.to_dict(), open(os.path.join(output_path, f"{task.task_id}.json"), 'w'), indent=4)
+
+            # update running average reward shown in the progress bar
+            current_avg = compute_avg_reward(state_list)
+            if current_avg is None:
+                pbar.set_postfix({'avg_reward': 'N/A'})
+            else:
+                pbar.set_postfix({'avg_reward': f"{current_avg:.4f}"})
 
             pbar.update(1)
         pbar.close()
@@ -249,6 +284,29 @@ if __name__ == "__main__":
         action="store_true",
         help="Whether to run in interactive mode for demo purpose.",
     )
+    parser.add_argument(
+        "--use_memory",
+        action="store_true",
+        help="Whether to enable agentic memory (prepend most similar trajectory to the instruction).",
+    )
+    parser.add_argument(
+        "--use_embedding",
+        action="store_true",
+        help="Whether to use embedding-based matching for memory retrieval (default: token-overlap if not set).",
+    )
+    parser.add_argument(
+        "--memory_similarity_threshold",
+        type=float,
+        default=0.2,
+        help="Minimum similarity required to use a memory example (cosine for embeddings, Jaccard for token overlap).",
+    )
+    parser.add_argument(
+        "--memory_path",
+        type=str,
+        default="data/webshop_sft_extracted.json",
+        help="Path to the extracted trajectories JSON file used for memory matching.",
+    )
+    args = parser.parse_args()
     args = parser.parse_args()
     
     if args.verbose:

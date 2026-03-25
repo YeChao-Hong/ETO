@@ -34,6 +34,11 @@ class State:
         self.terminate_reason: str = terminate_reason
         self.error: Optional[str] = None
         self.steps = 0
+        # memory metadata
+        self.memory_used = False
+        self.memory_match_method = ""
+        self.memory_matched_task = ""
+        self.memory_similarity = 0.0
 
     @classmethod
     def load_json(cls, json_dict: Dict[str, Any]):
@@ -46,6 +51,11 @@ class State:
         state.terminate_reason = info["terminate_reason"]
         state.error = info["error"]
         state.steps = info["steps"]
+        # optional memory meta
+        state.memory_used = info.get("memory_used", False)
+        state.memory_match_method = info.get("memory_match_method", "")
+        state.memory_matched_task = info.get("memory_matched_task", "")
+        state.memory_similarity = info.get("memory_similarity", 0.0)
         return state
 
     @property
@@ -57,18 +67,28 @@ class State:
             history = deepcopy(self.history)
         elif format == 'fastchat':
             history = []
-            for idx, conv in enumerate(self.history):
-                if idx % 2 == 0:
-                    assert conv['role'] == 'user'
+            # Be tolerant of arbitrary role sequences. Map roles to fastchat format as:
+            #  - 'user' -> 'human'
+            #  - 'assistant' -> 'gpt'
+            #  - other roles are preserved in the 'from' field
+            for conv in self.history:
+                role = conv.get('role', '')
+                content = conv.get('content', '').strip()
+                if role == 'user':
                     history.append({
                         "from": "human",
-                        "value": conv['content'].strip(),
+                        "value": content,
                     })
-                else:
-                    assert conv['role'] == 'assistant'
+                elif role == 'assistant':
                     history.append({
                         "from": "gpt",
-                        "value": conv['content'].strip(),
+                        "value": content,
+                    })
+                else:
+                    # preserve other roles; downstream code may choose to ignore or handle them
+                    history.append({
+                        "from": role if role else "system",
+                        "value": content,
                     })
         meta_info = {
             "steps": self.steps,
@@ -77,6 +97,11 @@ class State:
             "success": self.success,
             "terminate_reason": self.terminate_reason,
             "error": self.error,
+            # memory meta
+            "memory_used": getattr(self, 'memory_used', False),
+            "memory_match_method": getattr(self, 'memory_match_method', ''),
+            "memory_matched_task": getattr(self, 'memory_matched_task', ''),
+            "memory_similarity": getattr(self, 'memory_similarity', 0.0),
         }
         res_dict = {
             "meta": meta_info,
